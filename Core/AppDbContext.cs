@@ -33,6 +33,7 @@ namespace SANJET.Core
                 entity.Property(e => e.ControllingEsp32MqttId).IsRequired();
                 entity.Property(e => e.Area).IsRequired().HasDefaultValue("展機區");
                 entity.Property(e => e.ModbusDeviceIndex).IsRequired().HasDefaultValue(1);
+                entity.HasIndex(e => e.DisplaySlot).IsUnique();
 
                 // 可以為其他屬性添加更多設定，如索引、預設值等   
                 // entity.HasIndex(e => new { e.ControllingEsp32MqttId, e.SlaveId }).IsUnique();

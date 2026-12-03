@@ -1,14 +1,22 @@
 ﻿// 檔案路徑: UI/Views/Windows/MainWindow.xaml.cs
 using Microsoft.Extensions.DependencyInjection;
 using SANJET.Core.ViewModels;
+using SANJET.UI.Views.Pages;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Navigation;
+using DataObject = System.Windows.DataObject;
+using DragDropEffects = System.Windows.DragDropEffects;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
+using Point = System.Windows.Point;
 
 namespace SANJET.UI.Views.Windows
 {
     public partial class MainWindow : Window
     {
         private readonly MainViewModel _viewModel;
+        private FrameworkElement? _dragBadge;
+        private Point _dragStart;
 
         public MainWindow(MainViewModel viewModel)
         {
@@ -19,6 +27,48 @@ namespace SANJET.UI.Views.Windows
 
             // 掛接 Loaded 事件，在視窗完全載入後觸發登入流程
             Loaded += MainWindow_Loaded;
+        }
+
+        private void Esp32Badge_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _dragBadge = null;
+            if (sender is FrameworkElement { DataContext: DeviceStatusViewModel { IsOnline: true } } badge &&
+                MainContentFrame.Content is HomePage { CanDragGateway: true })
+            {
+                _dragBadge = badge;
+                _dragStart = e.GetPosition(this);
+            }
+        }
+
+        private void Esp32Badge_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                _dragBadge = null;
+                return;
+            }
+
+            if (sender != _dragBadge ||
+                _dragBadge?.DataContext is not DeviceStatusViewModel { IsOnline: true, DeviceId: string deviceId } ||
+                MainContentFrame.Content is not HomePage { CanDragGateway: true } page)
+                return;
+
+            Vector movement = e.GetPosition(this) - _dragStart;
+            if (Math.Abs(movement.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(movement.Y) < SystemParameters.MinimumVerticalDragDistance)
+                return;
+
+            var badge = _dragBadge;
+            _dragBadge = null;
+            page.IsGatewayDragActive = true;
+            try
+            {
+                DragDrop.DoDragDrop(badge, new DataObject(HomePage.Esp32DragFormat, deviceId), DragDropEffects.Copy);
+            }
+            finally
+            {
+                page.IsGatewayDragActive = false;
+            }
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)

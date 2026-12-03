@@ -4,12 +4,18 @@
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:vm="clr-namespace:SANJET.Core.ViewModels"
+      xmlns:controls="clr-namespace:SANJET.UI.Controls"
       mc:Ignorable="d"
       Title="Home" d:DesignHeight="450" d:DesignWidth="800"
       KeepAlive="True">
 
     <!-- 定義全局樣式 -->
     <Page.Resources>
+        <ItemsPanelTemplate x:Key="DisplayDeviceSlotsTemplate">
+            <controls:DisplayDeviceSlotsPanel Background="Transparent" AllowDrop="True"
+                ShowDropSlots="{Binding IsGatewayDragActive, RelativeSource={RelativeSource AncestorType=Page}}"
+                PreviewDragOver="DisplaySlots_DragOver" DragLeave="DisplaySlots_DragLeave" PreviewDrop="DisplaySlots_Drop"/>
+        </ItemsPanelTemplate>
         <!-- 統一 TextBlock 樣式 -->
         <Style x:Key="MyTextBlockStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="18"/>
@@ -277,17 +283,48 @@
                    FontWeight="SemiBold"
                    Foreground="#687985"
                    HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   Visibility="{Binding ShowSelectedAreaEmptyMessage, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                   VerticalAlignment="Center">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="{Binding ShowSelectedAreaEmptyMessage, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsGatewayDragActive, RelativeSource={RelativeSource AncestorType=Page}}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
 
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+        <ScrollViewer x:Name="DeviceCardScroll" VerticalScrollBarVisibility="Auto"
                       Visibility="{Binding IsAreaSelected, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,64,0,0" Grid.RowSpan="3">
+            <ScrollViewer.Style>
+                <Style TargetType="ScrollViewer">
+                    <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding SelectedAreaName}" Value="展機區">
+                            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ScrollViewer.Style>
             <ItemsControl ItemsSource="{Binding SelectedAreaDevices}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="6"/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
+                <ItemsControl.Style>
+                    <Style TargetType="ItemsControl">
+                        <Setter Property="ItemsPanel">
+                            <Setter.Value>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="6"/>
+                                </ItemsPanelTemplate>
+                            </Setter.Value>
+                        </Setter>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedAreaName}" Value="展機區">
+                                <Setter Property="ItemsPanel" Value="{StaticResource DisplayDeviceSlotsTemplate}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ItemsControl.Style>
 
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -369,7 +406,7 @@
                                     Visibility="{Binding IsEditingName, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 </StackPanel>
 
-                                <TextBlock Style="{StaticResource MyTextBlockStyle}" Text="{Binding ControllingEsp32MqttId, StringFormat=ESP32 ID：{0}}"/>
+                                <TextBlock Style="{StaticResource MyTextBlockStyle}" TextWrapping="Wrap" Text="{Binding ControllingEsp32MqttId, StringFormat=ESP32 ID：{0}}"/>
                                 <TextBlock Style="{StaticResource MyTextBlockStyle}" Text="{Binding SlaveIdDisplayText}"/>
                                 <TextBlock Style="{StaticResource MyTextBlockStyle}" Text="{Binding RunCount, StringFormat=跑合：{0}}"/>
                                 <TextBlock Style="{StaticResource MyTextBlockStyle}" Text="{Binding TargetRunCount, StringFormat=目標次數：{0}}"/>

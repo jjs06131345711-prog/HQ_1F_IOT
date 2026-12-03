@@ -31,6 +31,7 @@ namespace SANJET.Core.ViewModels
         private readonly MainViewModel? _mainViewModel;
         private readonly IAudioService _audioService;
         private readonly ILineNotificationService? _lineNotificationService;
+        private readonly SemaphoreSlim _displayDeviceAddGate = new(1);
 
         // 暴露 DbContext 供 DeviceViewModel 使用
         public AppDbContext DbContext => _dbContext;
@@ -59,6 +60,7 @@ namespace SANJET.Core.ViewModels
         private string selectedAreaDescription = "請先點選平面圖上的區域。";
 
         public bool ShowSelectedAreaEmptyMessage => IsAreaSelected && !SelectedAreaDevices.Any();
+        public bool CanDropDisplayDevice => CanControlDevice && IsAreaSelected && SelectedAreaName == DisplayAreaName;
 
         [ObservableProperty]
         private bool canControlDevice;
@@ -109,22 +111,7 @@ namespace SANJET.Core.ViewModels
                 .ToListAsync();
             foreach (var deviceEntity in devicesFromDb)
             {
-                var deviceVm = new DeviceViewModel(this, _mainViewModel, _logger, _audioService, _lineNotificationService)
-                {
-                    Id = deviceEntity.Id,
-                    Name = deviceEntity.Name,
-                    OriginalName = deviceEntity.Name,
-                    SlaveId = deviceEntity.SlaveId,
-                    Status = deviceEntity.IsOperational ? deviceEntity.Status : IdleStatus,
-                    IsOperational = deviceEntity.IsOperational,
-                    RunCount = deviceEntity.RunCount,
-                    TargetRunCount = deviceEntity.TargetRunCount,
-                    AutoStopOnTarget = deviceEntity.AutoStopOnTarget,
-                    IsEditingName = false,
-                    ControllingEsp32MqttId = deviceEntity.ControllingEsp32MqttId,
-                    Area = deviceEntity.Area,
-                    ModbusDeviceIndex = deviceEntity.ModbusDeviceIndex
-                };
+                var deviceVm = CreateDeviceViewModel(deviceEntity);
 
                 if (string.IsNullOrEmpty(deviceVm.ControllingEsp32MqttId))
                 {
@@ -145,6 +132,24 @@ namespace SANJET.Core.ViewModels
 
             RefreshSelectedAreaDevices();
         }
+
+        private DeviceViewModel CreateDeviceViewModel(Device device) =>
+            new(this, _mainViewModel, _logger, _audioService, _lineNotificationService)
+            {
+                Id = device.Id,
+                Name = device.Name,
+                OriginalName = device.Name,
+                SlaveId = device.SlaveId,
+                Status = device.IsOperational ? device.Status : IdleStatus,
+                IsOperational = device.IsOperational,
+                RunCount = device.RunCount,
+                TargetRunCount = device.TargetRunCount,
+                AutoStopOnTarget = device.AutoStopOnTarget,
+                ControllingEsp32MqttId = device.ControllingEsp32MqttId,
+                Area = device.Area,
+                ModbusDeviceIndex = device.ModbusDeviceIndex,
+                DisplaySlot = device.DisplaySlot
+            };
 
         private static bool IsTestArea(string? area)
         {
@@ -390,7 +395,10 @@ namespace SANJET.Core.ViewModels
         /// 打開展機區設備添加對話框
         /// </summary>
         [RelayCommand]
-        private void OpenAddDisplayAreaDeviceDialog()
+        private void OpenAddDisplayAreaDeviceDialog() => ShowAddDisplayAreaDeviceDialog();
+
+        public void ShowAddDisplayAreaDeviceDialog(
+            DeviceStatusViewModel? gateway = null, int? slot = null, Action<DeviceViewModel>? showDuplicate = null)
         {
             if (App.Host == null)
             {
@@ -404,7 +412,7 @@ namespace SANJET.Core.ViewModels
                 using var scope = App.Host.Services.CreateScope();
                 var logger = scope.ServiceProvider.GetRequiredService<ILogger<AddDisplayAreaDeviceViewModel>>();
 
-                var viewModel = new AddDisplayAreaDeviceViewModel(this, logger);
+                var viewModel = new AddDisplayAreaDeviceViewModel(this, logger, gateway, slot, showDuplicate);
                 var window = new SANJET.UI.Views.Windows.AddDisplayAreaDeviceWindow(viewModel)
                 {
                     Owner = Application.Current.MainWindow,
@@ -523,16 +531,17 @@ namespace SANJET.Core.ViewModels
             }
         }
 
-        /// <summary>
-        /// 在展機區添加新的 ESP32 RS485 設備
-        /// </summary>
-        /// <param name="deviceName">設備名稱</param>
-        /// <param name="esp32MqttId">ESP32 的 MQTT ID (例如: ESP32_DISPLAY_RS485)</param>
-        /// <param name="slaveId">Modbus Slave ID (1-247, 展機區建議使用 1-50 避免衝突)</param>
-        /// <returns>成功則回傳 true</returns>
-        public async Task<bool> AddDisplayAreaDeviceAsync(string deviceName, string esp32MqttId, byte slaveId)
+        public DeviceViewModel? FindConfiguredDevice(string esp32MqttId, int slaveId) =>
+            Devices.FirstOrDefault(d => d.ControllingEsp32MqttId == esp32MqttId && d.SlaveId == slaveId);
+
+        public DeviceStatusViewModel? FindOnlineGateway(string? deviceId) =>
+            string.IsNullOrEmpty(deviceId) ? null : _mainViewModel?.Esp32Devices.FirstOrDefault(d => d.DeviceId == deviceId && d.IsOnline);
+
+        public async Task<bool> AddDisplayAreaDeviceAsync(
+            string deviceName, string esp32MqttId, byte slaveId,
+            int? displaySlot = null, DeviceStatusViewModel? gateway = null)
         {
-            if (string.IsNullOrWhiteSpace(deviceName) || string.IsNullOrWhiteSpace(esp32MqttId) || slaveId == 0)
+            if (string.IsNullOrWhiteSpace(deviceName) || string.IsNullOrWhiteSpace(esp32MqttId) || slaveId is < 1 or > 247)
             {
                 _logger.LogWarning("添加展機區設備失敗：無效的參數。設備名稱: {Name}, ESP32 ID: {Esp32Id}, Slave ID: {SlaveId}",
                                    deviceName, esp32MqttId, slaveId);
@@ -545,6 +554,8 @@ namespace SANJET.Core.ViewModels
                 return false;
             }
 
+            Device? newDevice = null;
+            await _displayDeviceAddGate.WaitAsync();
             try
             {
                 // 檢查是否已有相同的 ESP32 + Slave ID 組合
@@ -557,25 +568,43 @@ namespace SANJET.Core.ViewModels
                     return false;
                 }
 
-                // 建立新設備
-                var newDevice = new Device
+                var occupiedSlots = (await _dbContext.Devices
+                    .Where(d => d.DisplaySlot != null)
+                    .Select(d => d.DisplaySlot!.Value)
+                    .ToListAsync()).ToHashSet();
+
+                if (displaySlot is int requestedSlot && (requestedSlot < 0 || occupiedSlots.Contains(requestedSlot)))
+                    return false;
+
+                if (gateway != null && (!CanDropDisplayDevice || !gateway.IsOnline || gateway.DeviceId != esp32MqttId ||
+                    (gateway.ReportedSlaveIds.Count > 0 && !gateway.ReportedSlaveIds.Contains(slaveId))))
+                    return false;
+
+                int firstFreeSlot = 0;
+                while (displaySlot == null && occupiedSlots.Contains(firstFreeSlot))
+                    firstFreeSlot++;
+
+                newDevice = new Device
                 {
                     Name = deviceName,
                     ControllingEsp32MqttId = esp32MqttId,
                     SlaveId = slaveId,
                     Status = "閒置",
-                    IsOperational = true,
+                    IsOperational = gateway == null,
                     RunCount = 0,
                     Timestamp = DateTime.UtcNow,
                     Area = DisplayAreaName,
-                    ModbusDeviceIndex = ModbusAddressMapping.DefaultDeviceIndex
+                    ModbusDeviceIndex = ModbusAddressMapping.DefaultDeviceIndex,
+                    DisplaySlot = displaySlot ?? firstFreeSlot
                 };
 
                 _dbContext.Devices.Add(newDevice);
                 await _dbContext.SaveChangesAsync();
 
-                // 重新載入設備列表以反映新增的設備
-                await LoadDevicesAsync();
+                var deviceVm = CreateDeviceViewModel(newDevice);
+                Devices.Add(deviceVm);
+                DisplayAreaDevices.Add(deviceVm);
+                OnPropertyChanged(nameof(ShowSelectedAreaEmptyMessage));
 
                 _logger.LogInformation("成功添加展機區設備：名稱 {Name}, ESP32: {Esp32Id}, Slave ID: {SlaveId}",
                                        deviceName, esp32MqttId, slaveId);
@@ -583,9 +612,16 @@ namespace SANJET.Core.ViewModels
             }
             catch (Exception ex)
             {
+                if (newDevice != null && _dbContext.Entry(newDevice).State == EntityState.Added)
+                    _dbContext.Entry(newDevice).State = EntityState.Detached;
+
                 _logger.LogError(ex, "添加展機區設備時發生錯誤。設備名稱: {Name}, ESP32: {Esp32Id}, Slave ID: {SlaveId}",
                                  deviceName, esp32MqttId, slaveId);
                 return false;
+            }
+            finally
+            {
+                _displayDeviceAddGate.Release();
             }
         }
 
@@ -858,6 +894,8 @@ namespace SANJET.Core.ViewModels
 
         [ObservableProperty]
         private int modbusDeviceIndex = ModbusAddressMapping.DefaultDeviceIndex;
+
+        public int? DisplaySlot { get; init; }
 
         public bool HasTargetRunCount => TargetRunCount.HasValue;
 

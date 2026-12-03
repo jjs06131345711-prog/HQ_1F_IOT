@@ -36,6 +36,9 @@ namespace SANJET.Core.ViewModels
         public string? Status { get; set; }
         public string? IP { get; set; }
         public string? DeviceId { get; set; }
+        public int[]? SlaveIds { get; set; }
+        public int? SlaveId { get; set; }
+        public string? DeviceName { get; set; }
     }
 
     public class ModbusWriteResponsePayload
@@ -235,6 +238,21 @@ namespace SANJET.Core.ViewModels
                                 Esp32Devices.Add(deviceVm);
                             }
                             deviceVm.LastUpdated = DateTime.UtcNow;
+                            deviceVm.ReportedSlaveIds = statusPayload.Status == "online" && statusPayload.SlaveIds is { Length: > 0 } ids
+                                ? ids.Where(id => id is >= 1 and <= 247).Distinct().OrderBy(id => id).ToArray()
+                                : Array.Empty<int>();
+                            // 相容只回報單一SlaveId的新韌體；不把設定值解讀成PLC已通訊成功。
+                            if (statusPayload.Status == "online" && deviceVm.ReportedSlaveIds.Count == 0 &&
+                                statusPayload.SlaveId is >= 1 and <= 247)
+                            {
+                                deviceVm.ReportedSlaveIds = new[] { statusPayload.SlaveId.Value };
+                            }
+                            // DeviceName只對應一個從站；陣列與單一ID矛盾時不自動套用名稱。
+                            deviceVm.ReportedDeviceName = statusPayload.Status == "online" &&
+                                deviceVm.ReportedSlaveIds.Count == 1 &&
+                                (!statusPayload.SlaveId.HasValue || deviceVm.ReportedSlaveIds[0] == statusPayload.SlaveId.Value)
+                                ? statusPayload.DeviceName?.Trim()
+                                : null;
 
                             if (statusPayload.Status == "online")
                             {

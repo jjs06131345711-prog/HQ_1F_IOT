@@ -301,13 +301,15 @@
 
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <Border Margin="5,2" Padding="8,4" CornerRadius="4" BorderThickness="1" >
+                    <Border Margin="5,2" Padding="8,4" CornerRadius="4" BorderThickness="1"
+                            PreviewMouseLeftButtonDown="Esp32Badge_MouseDown" PreviewMouseMove="Esp32Badge_MouseMove">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="Transparent"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding ConnectionStatus}" Value="在線">
                                         <Setter Property="Background" Value="#1E8449"/>
+                                        <Setter Property="ToolTip" Value="在展機區可拖曳到空格新增設備"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding ConnectionStatus}" Value="離線">
                                         <Setter Property="Background" Value="#C0392B"/>

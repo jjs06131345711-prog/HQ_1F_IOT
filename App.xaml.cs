@@ -293,6 +293,19 @@ namespace SANJET
                 await dbContext.Database.EnsureCreatedAsync();
                 await EnsureDeviceColumnsAsync(dbContext, logger);
                 SeedData(dbContext, logger);
+                // 舊卡片沿用原有排序，已儲存的格位保留。
+                await dbContext.Database.ExecuteSqlRawAsync("""
+                    WITH Unplaced AS MATERIALIZED (
+                        SELECT Id, ROW_NUMBER() OVER (ORDER BY SlaveId, ModbusDeviceIndex, Id) - 1 AS Position
+                        FROM Devices
+                        WHERE DisplaySlot IS NULL AND Area <> '測試區'
+                    ), FirstUnused AS MATERIALIZED (
+                        SELECT COALESCE(MAX(DisplaySlot) + 1, 0) AS Position FROM Devices
+                    )
+                    UPDATE Devices
+                    SET DisplaySlot = (SELECT Unplaced.Position + FirstUnused.Position FROM Unplaced, FirstUnused WHERE Unplaced.Id = Devices.Id)
+                    WHERE Id IN (SELECT Id FROM Unplaced);
+                    """);
                 return true;
             }
             catch (Exception ex)
@@ -364,6 +377,16 @@ namespace SANJET
                     await alterAutoStopOnTargetCommand.ExecuteNonQueryAsync();
                     logger.LogInformation("已為既有 Devices 資料表新增 AutoStopOnTarget 欄位，預設為 false。");
                 }
+
+                await using var layoutCommand = connection.CreateCommand();
+                if (!existingColumns.Contains("DisplaySlot"))
+                {
+                    layoutCommand.CommandText = "ALTER TABLE Devices ADD COLUMN DisplaySlot INTEGER NULL;";
+                    await layoutCommand.ExecuteNonQueryAsync();
+                }
+
+                layoutCommand.CommandText = "CREATE UNIQUE INDEX IF NOT EXISTS IX_Devices_DisplaySlot ON Devices (DisplaySlot);";
+                await layoutCommand.ExecuteNonQueryAsync();
             }
             finally
             {

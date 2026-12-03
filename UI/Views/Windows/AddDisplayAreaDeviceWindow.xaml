@@ -62,6 +62,7 @@
             <TextBlock Text="ESP32 MQTT ID" FontSize="14" FontWeight="SemiBold" Foreground="#333333" Margin="0,0,0,5"/>
             <Border BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="4">
                 <TextBox Text="{Binding Esp32MqttId, UpdateSourceTrigger=PropertyChanged}"
+                         IsReadOnly="{Binding IsEsp32IdLocked}"
                          FontSize="12"
                          Padding="10"
                          Background="White"
@@ -78,7 +79,7 @@
         <StackPanel Grid.Row="4" Orientation="Vertical" Margin="0,0,0,12">
             <TextBlock Text="Modbus Slave ID (1-247)" FontSize="14" FontWeight="SemiBold" Foreground="#333333" Margin="0,0,0,5"/>
             <Border BorderBrush="#CCCCCC" BorderThickness="1" CornerRadius="4">
-                <TextBox Text="{Binding SlaveId, UpdateSourceTrigger=PropertyChanged}"
+                <TextBox Text="{Binding SlaveIdText, UpdateSourceTrigger=PropertyChanged}"
                          FontSize="12"
                          Padding="10"
                          Background="White"
